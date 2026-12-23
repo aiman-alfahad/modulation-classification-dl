@@ -77,6 +77,14 @@ No equaliser is used, so frequency-selective fading distorts the constellations 
 - **Most useful features** (permutation importance, MLP, SNR >= 0 dB): the 4th-order phase concentration R4,
   the amplitude spread of the matched-filter samples, the spectral line of x² (real-valued BPSK/PAM4) and |C42|.
 
+## Install as a package
+
+```bash
+pip install git+https://github.com/aiman-alfahad/modulation-classification-dl.git
+```
+
+or download the latest version from [Releases](https://github.com/aiman-alfahad/modulation-classification-dl/releases).
+
 ## Method
 
 **Signals** (`amc/signals.py`). Linear modulations use random symbols from unit-power alphabets

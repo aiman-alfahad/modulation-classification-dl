@@ -5,3 +5,6 @@ venv/
 data/
 *.npz
 *.npy
+build/
+*.egg-info/
+dist/
