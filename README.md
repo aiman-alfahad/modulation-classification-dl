@@ -1,6 +1,8 @@
-**[▶ Live demo](https://aiman-alfahad.github.io/modulation-classification-dl/)**
-
 # Automatic Modulation Classification (AMC) with cumulant features and a 1D-CNN
+
+[![tests](https://github.com/aiman-alfahad/modulation-classification-dl/actions/workflows/tests.yml/badge.svg)](https://github.com/aiman-alfahad/modulation-classification-dl/actions/workflows/tests.yml) ![Python](https://img.shields.io/badge/python-3.10%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+**[▶ Live demo](https://aiman-alfahad.github.io/modulation-classification-dl/)**
 
 Classifies the modulation of a received baseband signal (BPSK, QPSK, 8PSK, 16QAM, 64QAM, PAM4, GFSK, CPFSK)
 from 1024 complex samples, under AWGN, carrier phase / frequency offset, phase noise and timing offset.
