@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Automatic Modulation Classification – interactive demo</title>
+<meta name="description" content="In-browser demo of cumulant-feature automatic modulation classification (AMC): generate an impaired baseband signal, see its constellation and the classifier's probabilities.">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #5b6573; --border: #d9dee5;
+    --accent: #1f6feb; --accent-soft: #dbe7fd; --grid: #e6e9ee; --good: #1a7f37;
+    --c0: #1f77b4; --c1: #ff7f0e; --c2: #2ca02c; --c3: #d62728; --c4: #9467bd; --c5: #8c564b; --c6: #e377c2; --c7: #7f7f7f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #9aa5b1; --border: #30363d;
+      --accent: #58a6ff; --accent-soft: #1d2d44; --grid: #262c35; --good: #3fb950;
+      --c0: #4ea3e0; --c1: #ffa44f; --c2: #56c856; --c3: #ff6b6b; --c4: #b794f6; --c5: #c49a8a; --c6: #f0a3d6; --c7: #b0b0b0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header, main, footer { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  header { padding-top: 24px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  p.lead { color: var(--muted); margin: 0 0 16px; }
+  a { color: var(--accent); }
+  .grid { display: grid; gap: 16px; grid-template-columns: 300px 1fr; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+  label { display: block; font-size: .9rem; margin: 10px 0 4px; color: var(--muted); }
+  select, input[type=range] { width: 100%; }
+  select { padding: 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: .95rem; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: .92rem; }
+  .row input { margin: 0; }
+  button { margin-top: 14px; width: 100%; padding: 10px; font-size: 1rem; border-radius: 8px; cursor: pointer;
+           border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+  button.secondary { background: transparent; color: var(--accent); margin-top: 8px; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .plots { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 600px) { .plots { grid-template-columns: 1fr; } }
+  canvas { width: 100%; display: block; border-radius: 6px; }
+  .cap { font-size: .8rem; color: var(--muted); margin-top: 4px; }
+  .verdict { font-size: 1.1rem; margin: 4px 0 10px; }
+  .verdict b { font-size: 1.3rem; }
+  .ok { color: var(--good); } .bad { color: #d1242f; }
+  .bar { display: grid; grid-template-columns: 64px 1fr 56px; align-items: center; gap: 8px; font-size: .88rem; margin: 3px 0; }
+  .track { background: var(--grid); height: 14px; border-radius: 7px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); width: 0; transition: width .25s; }
+  .bar.true .lab { font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+  td { padding: 2px 6px; border-bottom: 1px solid var(--border); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  details summary { cursor: pointer; color: var(--muted); }
+  .stack > * + * { margin-top: 16px; }
+  footer { color: var(--muted); font-size: .85rem; padding: 24px 16px 40px; }
+  .val { float: right; color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Automatic Modulation Classification &ndash; live demo</h1>
+  <p class="lead">Generate a synthetic, impaired baseband frame in your browser, look at its constellation, and see what the
+  trained classifier (higher-order cumulants + logistic regression, exported from the Python project) thinks it is.
+  Everything runs locally in plain JavaScript. Source: <a href="https://github.com/aiman-alfahad/modulation-classification-dl">github.com/aiman-alfahad/modulation-classification-dl</a></p>
+</header>
+<main class="stack">
+  <div class="grid">
+    <section class="card" aria-label="Signal settings">
+      <h2>Signal</h2>
+      <label for="mod">Modulation</label>
+      <select id="mod"></select>
+      <label for="snr">SNR per sample <span class="val" id="snrv"></span></label>
+      <input type="range" id="snr" min="-10" max="20" step="1" value="10">
+      <label>Impairments</label>
+      <div class="row"><input type="checkbox" id="phase" checked><label for="phase" style="margin:0">Random carrier phase</label></div>
+      <div class="row"><input type="checkbox" id="cfo" checked><label for="cfo" style="margin:0">Carrier frequency offset</label></div>
+      <div class="row"><input type="checkbox" id="pn" checked><label for="pn" style="margin:0">Phase noise (Wiener)</label></div>
+      <div class="row"><input type="checkbox" id="timing" checked><label for="timing" style="margin:0">Fractional timing offset</label></div>
+      <div class="row"><input type="checkbox" id="mp"><label for="mp" style="margin:0">Rayleigh multipath (not seen in training)</label></div>
+      <button id="gen">Generate &amp; classify</button>
+      <button id="rand" class="secondary">Random modulation</button>
+      <p class="cap">1024 samples, 8 samples/symbol, RRC roll-off 0.35. The model was trained with the first four impairments on.</p>
+    </section>
+    <section class="card" aria-label="Result">
+      <div class="plots">
+        <div><canvas id="const" width="420" height="420" aria-label="Constellation"></canvas>
+          <div class="cap">Matched-filter symbol samples (dots) over raw I/Q samples (faint).</div></div>
+        <div><canvas id="iq" width="420" height="420" aria-label="I and Q waveform"></canvas>
+          <div class="cap">First 160 samples (20 symbols): I (solid) and Q (dashed).</div></div>
+      </div>
+      <div class="verdict" id="verdict" aria-live="polite"></div>
+      <div id="bars"></div>
+      <details style="margin-top:10px"><summary>Feature vector (24 values, same code path as Python)</summary>
+        <table id="feat"></table></details>
+    </section>
+  </div>
+  <section class="card" aria-label="Accuracy versus SNR">
+    <h2>Test accuracy vs SNR (from the Python run, 7,680 test frames)</h2>
+    <canvas id="acc" width="1060" height="380"></canvas>
+    <div class="cap" id="acccap"></div>
+  </section>
+</main>
+<footer>
+  Synthetic data only (not RadioML / over-the-air captures). Numbers come from <code>results/metrics.json</code>.
+  &copy; 2026 Aiman Mohammed Ali Al-Fahad &middot; MIT License
+</footer>
+
+<script id="amc-core">
+/* Pure functions (no DOM): signal generation, features and the exported classifier.
+   tools/check_web_demo.js runs this block in Node and compares it with Python. */
+(function (root) {
+  'use strict';
+  const MODEL = /*MODEL_JSON_START*/{"type":"standardiser + multinomial logistic regression","classes":["BPSK","QPSK","8PSK","16QAM","64QAM","PAM4","GFSK","CPFSK"],"feature_names":["|C20|","|C40|","|C41|","|C42|","|C60|","|C61|","|C63|","C42 (real)","R1","R2","R4","R8","amp std (sym)","amp kurtosis (sym)","amp std (raw)","gamma_max","inst. freq std","inst. freq kurtosis","inst. freq |mean|","spec peak x^2","spec peak x^4","spectral flatness","in-band power","spec peak/avg"],"mu":[0.2832229,0.6365402,0.4291556,0.8312851,2.62121,3.114535,3.883676,-0.8302498,0.0926949,0.2579651,0.3444205,0.2410669,0.286633,2.616878,0.424809,3.254805,1.256737,6.087859,0.03062713,0.3958981,0.2556295,0.2541003,0.7039354,0.03382637],"sd":[0.3476374,0.5039576,0.5527378,0.4198258,4.113842,3.921534,3.630011,0.4218695,0.05891794,0.3345396,0.3173209,0.2635385,0.168797,0.5937192,0.1228557,2.655059,0.6296445,5.471555,0.0272222,0.4561329,0.2479434,0.1968206,0.2675577,0.02296191],"W":[[1.399626,-1.295664,-1.258555,-1.080189,-1.195217,3.164523,-1.149324,-1.60742],[0.5446213,1.304739,-1.486091,0.5860812,0.2499177,-0.04977001,-1.170969,-0.03881172],[0.8780819,-0.9435053,-0.05484638,-0.2115897,-0.6576157,0.9744154,-0.02828116,-1.072755],[0.6742654,0.2902611,0.3083256,-0.7406105,-1.024514,-0.2876671,-0.1069062,0.0620383],[0.7473167,-0.3233862,-0.1136734,-0.3778236,-0.167018,-0.1949092,0.3545859,-0.6343932],[0.5715204,1.858737,-1.003463,-0.6794068,0.9050718,-0.2377613,-0.9011021,0.2254058],[0.9584423,0.1165958,0.5911031,-0.9317101,-1.357033,-0.1516736,0.3668684,-0.0689707],[-0.5178258,-0.07154565,-0.466502,0.5998306,0.5845746,0.1134827,0.1913537,-0.1372749],[0.1582033,-0.2845416,-0.2411942,-0.3597644,-0.3857945,-0.280754,0.6925724,0.149795],[1.616912,-1.274523,-0.4525093,-1.298115,-0.5393315,2.004115,-0.4394077,-1.118822],[-0.5639686,3.001176,-1.930921,0.6047039,-3.340496,1.066808,-1.621844,1.398949],[0.2070814,0.8459525,1.348113,-0.7443222,-0.2274296,0.01959961,-0.8419746,-1.065829],[-1.321249,-1.789278,-2.201428,0.7490563,2.183604,2.31832,-0.5697466,-1.76557],[0.5327553,0.267877,0.6083413,-0.800943,-0.03780053,-0.1658949,0.2508641,0.3891111],[-0.2464508,0.4250672,-0.274573,0.2595748,2.317898,0.9174259,-0.7502571,-0.5379533],[0.5869851,0.9733803,1.016857,0.4748278,0.3177392,0.02447977,-0.725764,-1.172897],[1.069847,0.976613,-0.1394648,-0.7510958,-1.221089,0.3481759,0.3678311,-0.1872469],[0.297477,0.4986517,0.352716,0.1429223,0.1147876,-0.251668,-0.152133,-0.6767133],[0.008194759,-0.01464407,0.01612519,-0.09120901,-0.07444141,-0.0417151,-0.08873262,-0.08936211],[-0.04945681,-2.223797,-0.964731,-2.031085,0.1655473,0.6644799,-1.293505,2.839014],[0.6200188,0.7480916,-0.5190303,-0.4407168,-0.7582574,-0.07182194,0.03019182,0.01409155],[1.428271,1.229049,0.4293832,-0.8295098,-1.207468,-0.2785883,-0.3997088,0.862517],[-2.05047,-0.9041636,-0.1427923,1.519169,2.598097,0.2696963,-1.489959,-1.385249],[-1.308475,-1.903133,-2.623518,-0.7233336,-0.5096716,-0.3387409,2.444042,-0.5103669]],"b":[-0.6092914,1.180574,-0.1487143,1.065317,-0.8376674,-0.392098,-1.516508,0.8469222]}/*MODEL_JSON_END*/;
+  const ACCURACY = /*ACC_JSON_START*/{"snrs":[-10,-8,-6,-4,-2,0,2,4,6,8,10,12,14,16,18,20],"models":[{"name":"logreg","label":"Cumulant features + logistic regression","acc":[0.3792,0.4854,0.5771,0.775,0.8417,0.8896,0.8875,0.9083,0.9542,0.9646,0.9854,0.9875,0.9896,0.9875,0.9917,0.9833]},{"name":"mlp","label":"Cumulant features + MLP","acc":[0.4,0.4688,0.6292,0.7979,0.8562,0.9062,0.9125,0.9375,0.9688,0.9833,0.9938,0.9958,1.0,0.9958,0.9979,0.9938]},{"name":"cnn","label":"1D-CNN on raw I/Q","acc":[0.4542,0.4688,0.5687,0.6396,0.6937,0.7583,0.7646,0.7625,0.7729,0.7917,0.7708,0.7917,0.7562,0.7937,0.7958,0.7396]}],"note":"Mean accuracy over all SNRs: Cumulant features + logistic regression 84.9%, Cumulant features + MLP 86.5%, 1D-CNN on raw I/Q 70.8%. The demo runs the logistic-regression model."}/*ACC_JSON_END*/;
+  const CLASSES = ['BPSK', 'QPSK', '8PSK', '16QAM', '64QAM', 'PAM4', 'GFSK', 'CPFSK'];
+  const SPS = 8, BETA = 0.35, SPAN = 8, N = 1024;
+  const GFSK_BT = 0.5, GFSK_H = 0.32, CPFSK_H = 0.5;
+
+  // ---------------------------------------------------------------- random
+  function rngFrom(seed) {               // mulberry32 + Box-Muller
+    let a = seed >>> 0;
+    const u = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    let spare = null;
+    const normal = () => { if (spare !== null) { const s = spare; spare = null; return s; }
+      let x = 0; while (x === 0) x = u(); const r = Math.sqrt(-2 * Math.log(x)), th = 2 * Math.PI * u();
+      spare = r * Math.sin(th); return r * Math.cos(th); };
+    return { uniform: u, normal: normal, int: (n) => Math.floor(u() * n) };
+  }
+
+  // ------------------------------------------------------------- alphabets
+  function normalise(re, im) {
+    let p = 0; for (let i = 0; i < re.length; i++) p += re[i] * re[i] + im[i] * im[i];
+    const g = 1 / Math.sqrt(p / re.length);
+    for (let i = 0; i < re.length; i++) { re[i] *= g; im[i] *= g; }
+  }
+  function psk(m, off) { const re = [], im = []; for (let k = 0; k < m; k++) { re.push(Math.cos(2 * Math.PI * k / m + off)); im.push(Math.sin(2 * Math.PI * k / m + off)); } return [re, im]; }
+  function qam(m) { const s = Math.round(Math.sqrt(m)), re = [], im = [];
+    for (let q = -(s - 1); q <= s - 1; q += 2) for (let i = -(s - 1); i <= s - 1; i += 2) { re.push(i); im.push(q); }
+    normalise(re, im); return [re, im]; }
+  function pam(m) { const re = [], im = []; for (let l = -(m - 1); l <= m - 1; l += 2) { re.push(l); im.push(0); } normalise(re, im); return [re, im]; }
+  const ALPHABETS = { BPSK: psk(2, 0), QPSK: psk(4, Math.PI / 4), '8PSK': psk(8, 0), '16QAM': qam(16), '64QAM': qam(64), PAM4: pam(4) };
+
+  // --------------------------------------------------------------- filters
+  function rrcTaps(beta, sps, span) {
+    const n = span * sps, h = [];
+    for (let k = -n / 2; k <= n / 2; k++) {
+      const t = k / sps; let v;
+      if (Math.abs(t) < 1e-8) v = 1 - beta + 4 * beta / Math.PI;
+      else if (Math.abs(Math.abs(t) - 1 / (4 * beta)) < 1e-8)
+        v = beta / Math.SQRT2 * ((1 + 2 / Math.PI) * Math.sin(Math.PI / (4 * beta)) + (1 - 2 / Math.PI) * Math.cos(Math.PI / (4 * beta)));
+      else v = (Math.sin(Math.PI * t * (1 - beta)) + 4 * beta * t * Math.cos(Math.PI * t * (1 + beta))) / (Math.PI * t * (1 - (4 * beta * t) ** 2));
+      h.push(v);
+    }
+    let e = 0; for (const v of h) e += v * v; e = Math.sqrt(e);
+    return h.map(v => v / e);
+  }
+  function gaussianTaps(bt, sps, span) {
+    const n = span * sps, alpha = Math.sqrt(Math.log(2) / 2) / bt, g = [];
+    for (let k = -n / 2; k <= n / 2; k++) { const t = k / sps; g.push(Math.sqrt(Math.PI) / alpha * Math.exp(-((Math.PI * t / alpha) ** 2))); }
+    const s = g.reduce((a, b) => a + b, 0); return g.map(v => v / s);
+  }
+  const RRC = rrcTaps(BETA, SPS, SPAN);
+
+  // -------------------------------------------------------------------- FFT
+  function fft(re, im) {                  // in-place radix-2, length must be a power of two
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) { const a = i + k, b = a + len / 2;
+          const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } }
+    }
+  }
+
+  // ------------------------------------------------------------- generator
+  function generate(mod, snrDb, opts, seed) {
+    const r = rngFrom(seed), G = 16, L = N + 2 * G;
+    const nsym = Math.floor(L / SPS) + SPAN + 4, start = SPAN * SPS + r.int(SPS);
+    let re = new Float64Array(L), im = new Float64Array(L);
+    if (ALPHABETS[mod]) {
+      const [ar, ai] = ALPHABETS[mod], M = ar.length, len = nsym * SPS;
+      const ur = new Float64Array(len), ui = new Float64Array(len);
+      for (let k = 0; k < nsym; k++) { const c = r.int(M); ur[k * SPS] = ar[c]; ui[k * SPS] = ai[c]; }
+      for (let n = 0; n < L; n++) { const o = n + start; let sr = 0, si = 0;
+        for (let k = 0; k < RRC.length; k++) { const j = o - k; if (j >= 0 && j < len && (j % SPS) === 0) { sr += ur[j] * RRC[k]; si += ui[j] * RRC[k]; } }
+        re[n] = sr; im[n] = si; }
+    } else {
+      const h = mod === 'GFSK' ? GFSK_H : CPFSK_H, len = nsym * SPS, f = new Float64Array(len);
+      for (let k = 0; k < nsym; k++) { const b = r.uniform() < 0.5 ? -1 : 1; for (let j = 0; j < SPS; j++) f[k * SPS + j] = b; }
+      let ff = f;
+      if (mod === 'GFSK') { const g = gaussianTaps(GFSK_BT, SPS, 4), c = (g.length - 1) / 2; ff = new Float64Array(len);
+        for (let n = 0; n < len; n++) { let s = 0; for (let k = 0; k < g.length; k++) { const j = n + c - k; if (j >= 0 && j < len) s += f[j] * g[k]; } ff[n] = s; } }
+      let ph = 0; const phase = new Float64Array(len);
+      for (let n = 0; n < len; n++) { ph += Math.PI * h * ff[n] / SPS; phase[n] = ph; }
+      for (let n = 0; n < L; n++) { re[n] = Math.cos(phase[n + start]); im[n] = Math.sin(phase[n + start]); }
+    }
+    // fractional timing offset: 31-tap Hann-windowed sinc interpolator
+    if (opts.timing) {
+      const d = r.uniform(), K = 15, w = [];
+      for (let k = -K; k <= K; k++) { const x = k - d; const s = Math.abs(x) < 1e-12 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+        w.push(s * (0.5 + 0.5 * Math.cos(Math.PI * x / (K + 1)))); }
+      const nr = new Float64Array(L), ni = new Float64Array(L);
+      for (let n = K; n < L - K; n++) { let sr = 0, si = 0; for (let k = -K; k <= K; k++) { sr += re[n - k] * w[k + K]; si += im[n - k] * w[k + K]; } nr[n] = sr; ni[n] = si; }
+      re = nr; im = ni;
+    }
+    re = re.slice(G, G + N); im = im.slice(G, G + N);
+    if (opts.multipath) {
+      const delays = [0, 3, 7], p = delays.map(d => Math.exp(-d / 4)), ps = p.reduce((a, b) => a + b, 0);
+      const tr = [], ti = []; for (let k = 0; k < 3; k++) { const s = Math.sqrt(p[k] / ps / 2); tr.push(s * r.normal()); ti.push(s * r.normal()); }
+      const nr = new Float64Array(N), ni = new Float64Array(N);
+      for (let n = 0; n < N; n++) for (let k = 0; k < 3; k++) { const j = n - delays[k]; if (j >= 0) { nr[n] += re[j] * tr[k] - im[j] * ti[k]; ni[n] += re[j] * ti[k] + im[j] * tr[k]; } }
+      re = nr; im = ni;
+    }
+    normalise(re, im);
+    const phi0 = opts.phase ? 2 * Math.PI * r.uniform() : 0;
+    const cfo = opts.cfo ? (2 * r.uniform() - 1) * 5e-5 : 0;
+    let pn = 0;
+    const nstd = Math.sqrt(Math.pow(10, -snrDb / 10) / 2);
+    for (let n = 0; n < N; n++) {
+      if (opts.phaseNoise) pn += 0.005 * r.normal();
+      const a = 2 * Math.PI * cfo * n + phi0 + pn, c = Math.cos(a), s = Math.sin(a);
+      const xr = re[n] * c - im[n] * s, xi = re[n] * s + im[n] * c;
+      re[n] = xr + nstd * r.normal(); im[n] = xi + nstd * r.normal();
+    }
+    normalise(re, im);
+    return { re: re, im: im };
+  }
+
+  // -------------------------------------------------------------- features
+  const FEATURE_NAMES = ['|C20|', '|C40|', '|C41|', '|C42|', '|C60|', '|C61|', '|C63|', 'C42 (real)', 'R1', 'R2', 'R4', 'R8',
+    'amp std (sym)', 'amp kurtosis (sym)', 'amp std (raw)', 'gamma_max', 'inst. freq std', 'inst. freq kurtosis',
+    'inst. freq |mean|', 'spec peak x^2', 'spec peak x^4', 'spectral flatness', 'in-band power', 'spec peak/avg'];
+  const mean = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s / a.length; };
+  const std = (a) => { const m = mean(a); let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - m) ** 2; return Math.sqrt(s / a.length); };
+  const kurt = (a) => { const m = mean(a); let s2 = 0, s4 = 0; for (let i = 0; i < a.length; i++) { const d = (a[i] - m) ** 2; s2 += d; s4 += d * d; }
+    s2 /= a.length; s4 /= a.length; return s4 / (s2 * s2 + 1e-12); };
+  const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const cabs = (a) => Math.hypot(a[0], a[1]);
+
+  function matchedFilterSymbols(re, im) {
+    const K = RRC.length, M = re.length - K + 1, ns = Math.floor(M / SPS);
+    const yr = new Float64Array(ns * SPS), yi = new Float64Array(ns * SPS);
+    for (let n = 0; n < ns * SPS; n++) { let sr = 0, si = 0;
+      for (let k = 0; k < K; k++) { const h = RRC[K - 1 - k]; sr += re[n + k] * h; si += im[n + k] * h; } yr[n] = sr; yi[n] = si; }
+    let best = 0, bestE = -1;
+    for (let p = 0; p < SPS; p++) { let e = 0; for (let j = 0; j < ns; j++) { const i = j * SPS + p; e += yr[i] * yr[i] + yi[i] * yi[i]; }
+      e /= ns; if (e > bestE) { bestE = e; best = p; } }
+    const sr = new Float64Array(ns), si = new Float64Array(ns);
+    for (let j = 0; j < ns; j++) { sr[j] = yr[j * SPS + best]; si[j] = yi[j * SPS + best]; }
+    return [sr, si];
+  }
+
+  function cumulants(sr0, si0) {
+    const n = sr0.length, mr = mean(sr0), mi = mean(si0);
+    const sr = new Float64Array(n), si = new Float64Array(n);
+    let p = 0; for (let i = 0; i < n; i++) { sr[i] = sr0[i] - mr; si[i] = si0[i] - mi; p += sr[i] ** 2 + si[i] ** 2; }
+    const g = 1 / Math.sqrt(p / n); for (let i = 0; i < n; i++) { sr[i] *= g; si[i] *= g; }
+    const keys = [[2, 0], [2, 1], [4, 0], [4, 1], [4, 2], [4, 3], [6, 0], [6, 1], [6, 3]], M = {};
+    for (const [a, b] of keys) M[a + '' + b] = [0, 0];
+    for (let i = 0; i < n; i++) {
+      const z = [sr[i], si[i]], pw = [[1, 0]];
+      for (let k = 1; k <= 6; k++) pw.push(cmul(pw[k - 1], z));
+      for (const [a, b] of keys) { const c = pw[b]; const v = cmul(pw[a - b], [c[0], -c[1]]); M[a + '' + b][0] += v[0]; M[a + '' + b][1] += v[1]; }
+    }
+    for (const k in M) { M[k][0] /= n; M[k][1] /= n; }
+    const add = (...xs) => xs.reduce((s, x) => [s[0] + x[0], s[1] + x[1]], [0, 0]);
+    const sc = (c, x) => [c * x[0], c * x[1]];
+    const m20 = M['20'], m21 = M['21'], m22 = [m20[0], -m20[1]], m40 = M['40'], m41 = M['41'], m42 = M['42'], m43 = M['43'];
+    const m60 = M['60'], m61 = M['61'], m63 = M['63'];
+    const m20sq = cmul(m20, m20), m21sq = cmul(m21, m21);
+    const C = {
+      C20: m20, C21: m21,
+      C40: add(m40, sc(-3, m20sq)),
+      C41: add(m41, sc(-3, cmul(m20, m21))),
+      C42: add(m42, [-(cabs(m20) ** 2), 0], sc(-2, m21sq)),
+      C60: add(m60, sc(-15, cmul(m20, m40)), sc(30, cmul(m20sq, m20))),
+      C61: add(m61, sc(-5, cmul(m21, m40)), sc(-10, cmul(m20, m41)), sc(30, cmul(m20sq, m21))),
+      C63: add(m63, sc(-9, cmul(m21, m42)), sc(12, cmul(m21sq, m21)), sc(-3, cmul(m20, m43)), sc(-3, cmul(m22, m41)), sc(18, cmul(cmul(m20, m21), m22))),
+    };
+    for (const k in C) { const d = Math.pow(m21[0], +k[1] / 2); C[k] = [C[k][0] / d, C[k][1] / d]; }
+    return C;
+  }
+
+  function spectrumAbs(re, im) { const a = Float64Array.from(re), b = Float64Array.from(im); fft(a, b);
+    const out = new Float64Array(a.length); for (let i = 0; i < a.length; i++) out[i] = Math.hypot(a[i], b[i]); return out; }
+
+  function extractFeatures(re0, im0) {
+    const L = re0.length, re = Float64Array.from(re0), im = Float64Array.from(im0);
+    normalise(re, im);
+    const [sr, si] = matchedFilterSymbols(re, im);
+    normalise(sr, si);
+    const C = cumulants(sr, si), f = [];
+    for (const k of ['C20', 'C40', 'C41', 'C42', 'C60', 'C61', 'C63']) f.push(cabs(C[k]));
+    f.push(C.C42[0]);
+    for (const k of [1, 2, 4, 8]) { let a = 0, b = 0; for (let i = 0; i < sr.length; i++) { const t = k * Math.atan2(si[i], sr[i]); a += Math.cos(t); b += Math.sin(t); }
+      f.push(Math.hypot(a / sr.length, b / sr.length)); }
+    const amp = Array.from(sr, (v, i) => Math.hypot(v, si[i]));
+    f.push(std(amp) / mean(amp)); f.push(kurt(amp));
+    const araw = Array.from(re, (v, i) => Math.hypot(v, im[i])), am = mean(araw);
+    f.push(std(araw) / am);
+    const acn = araw.map(v => v / am - 1), sp = spectrumAbs(acn, new Float64Array(L));
+    let mx = 0; for (const v of sp) mx = Math.max(mx, v * v); f.push(mx / L);
+    const inst = new Float64Array(L - 1);
+    for (let n = 1; n < L; n++) { const xr = re[n] * re[n - 1] + im[n] * im[n - 1], xi = im[n] * re[n - 1] - re[n] * im[n - 1]; inst[n - 1] = Math.atan2(xi, xr) / (2 * Math.PI); }
+    f.push(std(inst) * SPS); f.push(kurt(inst)); f.push(Math.abs(mean(inst)) * SPS);
+    for (const p of [2, 4]) { const pr = new Float64Array(L), pi = new Float64Array(L);
+      for (let n = 0; n < L; n++) { let z = [re[n], im[n]], w = z; for (let k = 1; k < p; k++) w = cmul(w, z); pr[n] = w[0]; pi[n] = w[1]; }
+      const s = spectrumAbs(pr, pi); let m = 0, tot = 0; for (const v of s) { m = Math.max(m, v); tot += v; } f.push(m / tot * Math.sqrt(L)); }
+    const s1 = spectrumAbs(re, im), psd = s1.map(v => v * v + 1e-12);
+    let lg = 0, tot = 0, pk = 0, inb = 0; const lim = (1 + BETA) / (2 * SPS);
+    for (let k = 0; k < L; k++) { lg += Math.log(psd[k]); tot += psd[k]; pk = Math.max(pk, psd[k]);
+      const fr = Math.abs(k < L / 2 ? k / L : (k - L) / L); if (fr <= lim) inb += psd[k]; }
+    f.push(Math.exp(lg / L) / (tot / L)); f.push(inb / tot); f.push(pk / (tot / L) / L);
+    return { features: f, symbols: [sr, si] };
+  }
+
+  function predict(f) {
+    const z = f.map((v, i) => (v - MODEL.mu[i]) / MODEL.sd[i]), K = MODEL.classes.length, logits = [];
+    for (let c = 0; c < K; c++) { let s = MODEL.b[c]; for (let i = 0; i < z.length; i++) s += z[i] * MODEL.W[i][c]; logits.push(s); }
+    const m = Math.max(...logits), e = logits.map(v => Math.exp(v - m)), t = e.reduce((a, b) => a + b, 0);
+    return e.map(v => v / t);
+  }
+
+  root.AMC = { CLASSES, FEATURE_NAMES, MODEL, ACCURACY, generate, extractFeatures, predict, rrcTaps, fft };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<script>
+(function () {
+  'use strict';
+  const A = window.AMC, $ = (id) => document.getElementById(id);
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const modSel = $('mod');
+  A.CLASSES.forEach((c) => { const o = document.createElement('option'); o.value = o.textContent = c; modSel.appendChild(o); });
+  modSel.value = '16QAM';
+  let seed = 12345;
+
+  function setupCanvas(cv) {            // crisp drawing on high-DPI screens
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || cv.width;
+    if (!cv._base) cv._base = [cv.width, cv.height];
+    const [bw, bh] = cv._base, hh = w * bh / bw;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); cv.style.height = hh + 'px';
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return [ctx, w, hh];
+  }
+
+  function drawConst(re, im, sr, si) {
+    const [ctx, w, h] = setupCanvas($('const'));
+    ctx.fillStyle = css('--card'); ctx.fillRect(0, 0, w, h);
+    let lim = 0; for (let i = 0; i < sr.length; i++) lim = Math.max(lim, Math.abs(sr[i]), Math.abs(si[i]));
+    lim = Math.max(1.2, lim * 1.1);
+    const X = (v) => w / 2 + v / lim * (w / 2 - 10), Y = (v) => h / 2 - v / lim * (h / 2 - 10);
+    ctx.strokeStyle = css('--grid'); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
+    ctx.fillStyle = css('--muted'); ctx.globalAlpha = 0.18;
+    for (let i = 0; i < re.length; i++) ctx.fillRect(X(re[i] * 0.9) - 1, Y(im[i] * 0.9) - 1, 2, 2);
+    ctx.globalAlpha = 0.85; ctx.fillStyle = css('--accent');
+    for (let i = 0; i < sr.length; i++) { ctx.beginPath(); ctx.arc(X(sr[i]), Y(si[i]), 2.6, 0, 2 * Math.PI); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.fillStyle = css('--muted'); ctx.font = '12px sans-serif'; ctx.fillText('I', w - 14, h / 2 - 6); ctx.fillText('Q', w / 2 + 6, 14);
+  }
+
+  function drawIQ(re, im) {
+    const [ctx, w, h] = setupCanvas($('iq')), n = 160;
+    ctx.fillStyle = css('--card'); ctx.fillRect(0, 0, w, h);
+    let lim = 0; for (let i = 0; i < n; i++) lim = Math.max(lim, Math.abs(re[i]), Math.abs(im[i]));
+    const X = (i) => 8 + i / (n - 1) * (w - 16), Y = (v) => h / 2 - v / lim * (h / 2 - 12);
+    ctx.strokeStyle = css('--grid'); ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+    for (let k = 0; k <= n; k += 8) { ctx.moveTo(X(k), 0); ctx.lineTo(X(k), h); } ctx.stroke();
+    [[re, css('--c0'), []], [im, css('--c1'), [5, 3]]].forEach(([d, col, dash]) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.setLineDash(dash); ctx.beginPath();
+      for (let i = 0; i < n; i++) (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(i), Y(d[i])); ctx.stroke(); });
+    ctx.setLineDash([]);
+  }
+
+  function drawAccuracy(currentSnr) {
+    const acc = A.ACCURACY; if (!acc) return;
+    const [ctx, w, h] = setupCanvas($('acc')), m = { l: 44, r: 12, t: 12, b: 34 };
+    ctx.fillStyle = css('--card'); ctx.fillRect(0, 0, w, h);
+    const snrs = acc.snrs, x0 = snrs[0], x1 = snrs[snrs.length - 1];
+    const X = (s) => m.l + (s - x0) / (x1 - x0) * (w - m.l - m.r), Y = (a) => h - m.b - a / 100 * (h - m.t - m.b);
+    ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '12px sans-serif'; ctx.lineWidth = 1;
+    for (let a = 0; a <= 100; a += 20) { ctx.beginPath(); ctx.moveTo(m.l, Y(a)); ctx.lineTo(w - m.r, Y(a)); ctx.stroke(); ctx.fillText(a + '%', 6, Y(a) + 4); }
+    for (let s = x0; s <= x1; s += 5) { ctx.fillText(s + ' dB', X(s) - 14, h - 12); }
+    ctx.strokeStyle = css('--accent'); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(X(currentSnr), m.t); ctx.lineTo(X(currentSnr), h - m.b); ctx.stroke(); ctx.setLineDash([]);
+    const cols = [css('--c0'), css('--c1'), css('--c2')]; let ly = h - m.b - 18 * acc.models.length - 6;
+    acc.models.forEach((mdl, k) => {
+      ctx.strokeStyle = cols[k]; ctx.fillStyle = cols[k]; ctx.lineWidth = 2; ctx.beginPath();
+      mdl.acc.forEach((a, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(snrs[i]), Y(a * 100))); ctx.stroke();
+      mdl.acc.forEach((a, i) => { ctx.beginPath(); ctx.arc(X(snrs[i]), Y(a * 100), 2.5, 0, 2 * Math.PI); ctx.fill(); });
+      const lx = Math.max(m.l + 8, w - m.r - 290); ctx.fillRect(lx, ly - 4, 14, 3); ctx.fillStyle = css('--text'); ctx.fillText(mdl.label, lx + 20, ly); ly += 18;
+    });
+    ctx.fillStyle = css('--muted'); ctx.fillText('chance 12.5%', m.l + 6, Y(12.5) - 4);
+    ctx.strokeStyle = css('--muted'); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(m.l, Y(12.5)); ctx.lineTo(w - m.r, Y(12.5)); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  function run() {
+    const mod = modSel.value, snr = +$('snr').value;
+    const opts = { phase: $('phase').checked, cfo: $('cfo').checked, phaseNoise: $('pn').checked, timing: $('timing').checked, multipath: $('mp').checked };
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const sig = A.generate(mod, snr, opts, seed);
+    const out = A.extractFeatures(sig.re, sig.im), p = A.predict(out.features);
+    drawConst(sig.re, sig.im, out.symbols[0], out.symbols[1]);
+    drawIQ(sig.re, sig.im);
+    const best = p.indexOf(Math.max(...p)), ok = A.CLASSES[best] === mod;
+    $('verdict').innerHTML = 'Prediction: <b>' + A.CLASSES[best] + '</b> (' + (p[best] * 100).toFixed(1) + '%) &nbsp;<span class="' + (ok ? 'ok' : 'bad') + '">' + (ok ? 'correct' : 'wrong, true: ' + mod) + '</span>';
+    $('bars').innerHTML = p.map((v, i) => '<div class="bar' + (A.CLASSES[i] === mod ? ' true' : '') + '"><span class="lab">' + A.CLASSES[i] +
+      '</span><div class="track"><div class="fill" style="width:' + (v * 100).toFixed(1) + '%"></div></div><span>' + (v * 100).toFixed(1) + '%</span></div>').join('');
+    $('feat').innerHTML = out.features.map((v, i) => '<tr><td>' + A.FEATURE_NAMES[i] + '</td><td class="num">' + v.toFixed(4) + '</td></tr>').join('');
+    drawAccuracy(snr);
+  }
+
+  const snrEl = $('snr'), upd = () => { $('snrv').textContent = snrEl.value + ' dB'; };
+  snrEl.addEventListener('input', () => { upd(); drawAccuracy(+snrEl.value); });
+  snrEl.addEventListener('change', run);
+  $('gen').addEventListener('click', run);
+  $('rand').addEventListener('click', () => { modSel.value = A.CLASSES[Math.floor(Math.random() * A.CLASSES.length)]; run(); });
+  ['mod', 'phase', 'cfo', 'pn', 'timing', 'mp'].forEach((id) => $(id).addEventListener('change', run));
+  window.addEventListener('resize', run);
+  if (A.ACCURACY) $('acccap').textContent = A.ACCURACY.note;
+  upd(); run();
+})();
+</script>
+</body>
+</html>
